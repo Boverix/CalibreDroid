@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -52,7 +53,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSaved: () -> Unit,
 ) {
-    val current = container.settingsStore.settings.value
+    // The form starts from the saved settings; later changes come from this form itself.
+    val current by container.settingsStore.settings.collectAsStateWithLifecycle()
     var url by rememberSaveable { mutableStateOf(current.url) }
     var username by rememberSaveable { mutableStateOf(current.username) }
     var password by rememberSaveable { mutableStateOf(current.password) }
