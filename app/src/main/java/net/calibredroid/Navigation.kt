@@ -21,3 +21,10 @@ import kotlinx.serialization.Serializable
         const val RESULT_KEY = "browse_query"
     }
 }
+
+/** The EPUB editor for one format of a book on this phone. Sets [EDITED_KEY] on the book page when it closes. */
+@Serializable data class EditBookDestination(val bookId: Int, val format: String) {
+    companion object {
+        const val EDITED_KEY = "book_edited"
+    }
+}

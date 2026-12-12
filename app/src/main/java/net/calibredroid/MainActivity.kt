@@ -23,6 +23,8 @@ import net.calibredroid.platform.incomingBookUris
 import net.calibredroid.ui.book.BookRoute
 import net.calibredroid.ui.book.BookViewModel
 import net.calibredroid.ui.browse.BrowseRoute
+import net.calibredroid.ui.editbook.EditBookRoute
+import net.calibredroid.ui.editbook.EditBookViewModel
 import net.calibredroid.ui.browse.BrowseViewModel
 import net.calibredroid.ui.fts.FullTextRoute
 import net.calibredroid.ui.fts.FullTextViewModel
@@ -131,12 +133,32 @@ class MainActivity : ComponentActivity() {
                             BookViewModel(container::repository, container.downloads, dest.libraryId, dest.bookId)
                         }
                         val repo = container.repository()
+                        // Back from the book editor: reload sizes and the "Restore original" entry.
+                        val edited by entry.savedStateHandle.getStateFlow(EditBookDestination.EDITED_KEY, false)
+                            .collectAsStateWithLifecycle()
+                        LaunchedEffect(edited) {
+                            if (edited) {
+                                vm.refreshAfterEditing()
+                                entry.savedStateHandle[EditBookDestination.EDITED_KEY] = false
+                            }
+                        }
                         BookRoute(
                             viewModel = vm,
                             imageLoader = container.imageLoader(),
                             coverModel = repo?.coverModel(dest.libraryId, dest.bookId, thumbnail = false),
                             onBack = { nav.popBackStack() },
+                            onEditBook = { format -> nav.navigate(EditBookDestination(dest.bookId, format)) },
                         )
+                    }
+                    composable<EditBookDestination> { entry ->
+                        val dest = entry.toRoute<EditBookDestination>()
+                        val vm: EditBookViewModel = viewModel {
+                            EditBookViewModel(container.localLibrary, dest.bookId, dest.format)
+                        }
+                        EditBookRoute(viewModel = vm, onBack = {
+                            nav.previousBackStackEntry?.savedStateHandle?.set(EditBookDestination.EDITED_KEY, true)
+                            nav.popBackStack()
+                        })
                     }
                 }
 

@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import net.calibredroid.data.CalibreJson
+import net.calibredroid.local.epub.EpubBook
+import net.calibredroid.local.epub.EpubDetails
+import net.calibredroid.local.epub.EpubMetadataWriter
 import net.calibredroid.local.metadata.ExtractedMetadata
 import net.calibredroid.local.metadata.MetadataExtractor
 import java.io.File
@@ -66,6 +69,8 @@ data class MetadataEdit(
     val publisher: String? = null,
     val rating: Double? = null,
     val comments: String? = null,
+    /** Language codes, e.g. "en", "it". */
+    val languages: List<String>? = null,
 )
 
 sealed interface AddResult {
@@ -83,6 +88,7 @@ sealed interface AddResult {
  * Layout under [root]:
  *   library.json          index of all books (written atomically)
  *   books/<id>/           the book's format files and cover.jpg
+ *   books/<id>/ORIGINAL_EPUB.epub  the EPUB as it was before the first polish or edit
  *   thumbs/<id>-WxH.jpg   cached thumbnails
  *
  * Like calibre, the whole index is held in memory and searched there. Reads use
@@ -379,10 +385,109 @@ class LocalLibrary(
             publisher = if (edit.publisher != null) clean(edit.publisher) else old.publisher,
             rating = if (edit.rating != null) edit.rating.coerceIn(0.0, 5.0).takeIf { it > 0 } else old.rating,
             comments = if (edit.comments != null) clean(edit.comments) else old.comments,
+            languages = edit.languages?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct() ?: old.languages,
             lastModified = now(),
         )
         save(index.copy(books = index.books.map { if (it.id == id) updated else it }))
-        updated
+        embedMetadata(id)
+        get(id) ?: updated
+    }
+
+    // ---- Changing the EPUB files themselves ---------------------------------------
+
+    /** Formats whose files are EPUBs and can be edited. */
+    fun editableFormats(id: Int): List<String> =
+        get(id)?.formats?.keys?.filter { it in EPUB_FORMATS }.orEmpty().sortedBy { EPUB_FORMATS.indexOf(it) }
+
+    /** The copy kept before the first polish or edit of [format], if any. */
+    fun originalFile(id: Int, format: String): File? =
+        File(bookDir(id), "ORIGINAL_${format.uppercase()}.${format.lowercase()}").takeIf { it.isFile }
+
+    /**
+     * Opens the book's [format] file as an [EpubBook], lets [block] change it, and writes it back.
+     * With [keepOriginal], the file as it was is kept first (once) so it can be restored.
+     * Updates the format's size and time in the index, which also makes the full-text index re-read it.
+     */
+    fun <T> editEpub(id: Int, format: String, keepOriginal: Boolean, block: (EpubBook) -> T): T = synchronized(lock) {
+        val fmt = format.lowercase()
+        require(fmt in EPUB_FORMATS) { "${format.uppercase()} files cannot be edited" }
+        val file = formatFile(id, fmt) ?: throw IOException("This book has no ${format.uppercase()} file")
+        val book = EpubBook.open(file)
+        val result = block(book)
+        saveEpub(id, fmt, book, keepOriginal)
+        result
+    }
+
+    /** Opens the book's [format] file for editing in memory (the book editor); save with [saveEpub]. */
+    fun openEpub(id: Int, format: String): EpubBook {
+        val fmt = format.lowercase()
+        require(fmt in EPUB_FORMATS) { "${format.uppercase()} files cannot be edited" }
+        return EpubBook.open(formatFile(id, fmt) ?: throw IOException("This book has no ${format.uppercase()} file"))
+    }
+
+    /** Writes [book] as the book's [format] file, keeping the original first if asked (once). */
+    fun saveEpub(id: Int, format: String, book: EpubBook, keepOriginal: Boolean) = synchronized(lock) {
+        val fmt = format.lowercase()
+        val file = formatFile(id, fmt) ?: throw IOException("This book has no ${format.uppercase()} file")
+        if (keepOriginal && originalFile(id, fmt) == null) {
+            file.copyTo(File(bookDir(id), "ORIGINAL_${fmt.uppercase()}.$fmt"))
+        }
+        book.writeTo(file)
+        touchFormat(id, fmt)
+    }
+
+    /** Puts back the file kept before the first polish or edit, and forgets the copy. */
+    fun restoreOriginal(id: Int, format: String) = synchronized(lock) {
+        val fmt = format.lowercase()
+        val original = originalFile(id, fmt) ?: throw IOException("There is no original ${format.uppercase()} to restore")
+        val file = formatFile(id, fmt) ?: throw IOException("This book has no ${format.uppercase()} file")
+        original.copyTo(file, overwrite = true)
+        original.delete()
+        touchFormat(id, fmt)
+        embedMetadata(id) // the original has the details the book had then
+    }
+
+    /**
+     * Makes [image] the book's cover: the library's cover.jpg and thumbnails, and the cover image
+     * inside its EPUB files.
+     */
+    fun setCover(id: Int, image: ByteArray): LocalBookRecord = synchronized(lock) {
+        val index = index()
+        val old = index.books.firstOrNull { it.id == id } ?: throw IOException("Book $id not found")
+        val jpeg = images.toJpeg(image, 1200, 1600) ?: throw IOException("This image cannot be read")
+        File(bookDir(id).apply { mkdirs() }, "cover.jpg").writeBytes(jpeg)
+        thumbsDir.listFiles { f -> f.name.startsWith("$id-") }?.forEach { it.delete() }
+        val updated = old.copy(hasCover = true, lastModified = now())
+        save(index.copy(books = index.books.map { if (it.id == id) updated else it }))
+        for (fmt in editableFormats(id)) {
+            try {
+                editEpub(id, fmt, keepOriginal = false) { EpubMetadataWriter.setCover(it, jpeg) }
+            } catch (e: Exception) {
+                // A damaged EPUB keeps its old cover; the library's cover is changed all the same.
+            }
+        }
+        get(id) ?: updated
+    }
+
+    /** Writes the book's details into its EPUB files (calibre's "embed metadata"). Errors are ignored. */
+    fun embedMetadata(id: Int): Unit = synchronized(lock) {
+        val r = get(id) ?: return@synchronized
+        for (fmt in editableFormats(id)) {
+            try {
+                editEpub(id, fmt, keepOriginal = false) { EpubMetadataWriter.apply(it, r.toEpubDetails(), clock()) }
+            } catch (e: Exception) {
+                // An EPUB that cannot be read keeps its old details; the library's are saved anyway.
+            }
+        }
+    }
+
+    private fun touchFormat(id: Int, fmt: String) {
+        val index = index()
+        val old = index.books.firstOrNull { it.id == id } ?: return
+        val f = old.formats[fmt] ?: return
+        val file = File(bookDir(id), f.fileName)
+        val updated = old.copy(formats = old.formats + (fmt to f.copy(size = file.length(), mtime = now())), lastModified = now())
+        save(index.copy(books = index.books.map { if (it.id == id) updated else it }))
     }
 
     fun delete(id: Int) = synchronized(lock) {
@@ -400,9 +505,26 @@ class LocalLibrary(
         if (old.formats.size == 1) return@synchronized delete(id)
         save(index.copy(books = index.books.map { if (it.id == id) it.copy(formats = it.formats - format, lastModified = now()) else it }))
         File(bookDir(id), f.fileName).delete()
+        originalFile(id, format)?.delete()
     }
 
     companion object {
+        /** Formats stored as EPUB files (KEPUB is an EPUB with Kobo additions). */
+        val EPUB_FORMATS = listOf("epub", "kepub")
+
         fun safeName(s: String) = s.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().ifEmpty { "book" }
     }
 }
+
+/** The record's details in the form written into EPUB files. */
+fun LocalBookRecord.toEpubDetails() = EpubDetails(
+    title = title,
+    authors = authors,
+    series = series,
+    seriesIndex = seriesIndex,
+    tags = tags,
+    publisher = publisher,
+    rating = rating,
+    comments = comments,
+    languages = languages,
+)

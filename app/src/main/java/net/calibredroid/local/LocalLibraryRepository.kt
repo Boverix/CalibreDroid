@@ -11,6 +11,9 @@ import net.calibredroid.data.LibraryInfo
 import net.calibredroid.data.LibraryRepository
 import net.calibredroid.data.SearchResult
 import net.calibredroid.data.SortField
+import net.calibredroid.local.epub.EpubPolisher
+import net.calibredroid.local.epub.PolishOptions
+import net.calibredroid.local.epub.PolishReport
 import java.io.File
 import java.io.IOException
 
@@ -100,6 +103,27 @@ class LocalLibraryRepository(
     override suspend fun deleteBook(libraryId: String, bookId: Int) = withContext(io) {
         checkLibrary(libraryId)
         library.delete(bookId)
+    }
+
+    override fun editableFormats(libraryId: String, book: Book): List<String> = library.editableFormats(book.id)
+
+    override fun hasOriginal(libraryId: String, bookId: Int, format: String) = library.originalFile(bookId, format) != null
+
+    override suspend fun setCover(libraryId: String, bookId: Int, image: ByteArray): Book = withContext(io) {
+        checkLibrary(libraryId)
+        Book(bookId, toMetadata(library.setCover(bookId, image)))
+    }
+
+    override suspend fun polish(libraryId: String, bookId: Int, format: String, options: PolishOptions): PolishReport = withContext(io) {
+        checkLibrary(libraryId)
+        val title = library.get(bookId)?.title
+        library.editEpub(bookId, format, keepOriginal = true) { EpubPolisher.polish(it, options, title) }
+    }
+
+    override suspend fun restoreOriginal(libraryId: String, bookId: Int, format: String): Book = withContext(io) {
+        checkLibrary(libraryId)
+        library.restoreOriginal(bookId, format)
+        Book(bookId, toMetadata(library.get(bookId) ?: throw IOException("Book $bookId not found")))
     }
 
     private fun checkLibrary(id: String) {

@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import net.calibredroid.local.CategoryField
 import net.calibredroid.local.CategoryItem
 import net.calibredroid.local.MetadataEdit
+import net.calibredroid.local.epub.PolishOptions
+import net.calibredroid.local.epub.PolishReport
 import java.io.File
 
 /**
@@ -67,6 +69,23 @@ interface LibraryRepository {
         throw UnsupportedOperationException("This library is read-only")
 
     suspend fun deleteBook(libraryId: String, bookId: Int): Unit =
+        throw UnsupportedOperationException("This library is read-only")
+
+    // ---- Changing the books' EPUB files (the phone library only) ----
+
+    /** Formats of [book] whose files can be polished and edited (EPUB, KEPUB). */
+    fun editableFormats(libraryId: String, book: Book): List<String> = emptyList()
+
+    /** Whether a copy from before the first polish or edit of [format] is kept. */
+    fun hasOriginal(libraryId: String, bookId: Int, format: String): Boolean = false
+
+    suspend fun setCover(libraryId: String, bookId: Int, image: ByteArray): Book =
+        throw UnsupportedOperationException("This library is read-only")
+
+    suspend fun polish(libraryId: String, bookId: Int, format: String, options: PolishOptions): PolishReport =
+        throw UnsupportedOperationException("This library is read-only")
+
+    suspend fun restoreOriginal(libraryId: String, bookId: Int, format: String): Book =
         throw UnsupportedOperationException("This library is read-only")
 
     companion object {

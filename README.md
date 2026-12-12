@@ -68,8 +68,36 @@ mode work against it.
   in the background after they are added (EPUB, KEPUB, AZW3, MOBI, AZW, FB2, FBZ, TXT and
   HTML; not PDF, comics, DRM-protected books or HUFF/CDIC-compressed MOBI files). The
   index is SQLite FTS4, in `full-text-search.db` next to the library, as in calibre.
-* **Edit** title, authors, series, tags, publisher, rating and description, or
-  **delete** a book with all its files.
+* **Edit** title, authors, series, tags, publisher, rating, languages and description, or
+  **delete** a book with all its files. Edited details and a new cover (picked from the
+  phone's photos) are also **written into the book's EPUB files**, as calibre does, so
+  they travel with the book.
+
+### Editing EPUB books
+
+On a phone-library book's page, the ⋮ menu offers, for each EPUB (or KEPUB) format:
+
+* **Polish book…** — a subset of calibre's *Polish books*:
+  * smarten punctuation (curly quotes, dashes, ellipses; code and markup are left alone);
+  * remove unused CSS rules;
+  * remove unused files (images, fonts and stylesheets nothing refers to);
+  * rebuild the table of contents from the chapters' headings.
+  A short report lists what changed.
+* **Edit book** — a small editor in the spirit of calibre's *Edit book*:
+  * a file list grouped as text, styles, images, fonts and other;
+  * edit any text file; XHTML and XML must be well formed before a change is applied;
+  * preview a chapter with its styles and images (scripts are off; nothing is loaded
+    from outside the book);
+  * rename a file (links to it are updated in every file) or delete it (with a warning
+    listing the files that still use it);
+  * edit the table of contents (titles, order, levels) or build it from headings;
+  * changes stay in memory until **Save**.
+* **Restore original** — the first polish or editor save keeps a copy of the file as it
+  was (`ORIGINAL_EPUB.epub` in the book's folder); this puts it back, as in calibre.
+
+The library's details stay the source of truth: changes made by hand to the OPF
+metadata in the editor are not read back into the library, and the next detail edit
+overwrites them.
 * **Storage layout:**
   * The library lives in app storage (`files/library/`).
   * `library.json` holds the index and is written atomically.
@@ -201,6 +229,7 @@ They cover:
 * HTTPS: certificate generation, storage and renewal, and pinned clients
 * the web reader's page, files and saved positions; OPDS 2 and comic streaming
 * full-text search: text extraction, the SQLite FTS index and the server's search
+* EPUB editing: metadata and cover writing, table of contents, polish tools, renaming with link updates
 * auth
 * downloads
 * the ViewModels
@@ -240,6 +269,7 @@ app/src/main/java/net/calibredroid/
 │   ├── LibrarySearch.kt         calibre search syntax + sorting
 │   ├── LibraryCategories.kt     Tag browser: authors, series, tags… with counts
 │   ├── calibre/                 calibre library import: metadata.db reader + importer
+│   ├── epub/                    EPUB editing: container read/write, OPF metadata, TOC, polish tools, editor operations
 │   ├── fts/                     full-text search: text extraction (EPUB, MOBI PalmDOC, FB2…), FTS4 index, background indexer
 │   ├── BookFormats.kt           extensions and MIME types
 │   ├── ImageTools.kt            interface for JPEG scaling / PDF covers
@@ -266,7 +296,7 @@ app/src/main/java/net/calibredroid/
 │   └── ShareSettingsStore.kt    server port and login
 ├── data/                        repository interface, remote calibre client, downloads, settings
 ├── network/                     Retrofit API, Digest/Basic client auth, URLs, FileDownloader, certificate pins
-└── ui/                          library, book, browse, full-text search, settings, share: <Name>Route + stateless <Name>Screen
+└── ui/                          library, book, book editor, browse, full-text search, settings, share: <Name>Route + stateless <Name>Screen
 app/src/main/assets/reader/      the web reader: reader.js/css and foliate-js (MIT; see NOTICE.txt)
 app/src/test/                    JVM tests (fakes, no mocking library)
 app/src/androidTest/             instrumented tests of the Android-only code (device or emulator)
@@ -323,9 +353,11 @@ where they fit an app of this size:
   kills the app in the background, a running download is lost. WorkManager would fix that.
 * **No on-phone file access.** The phone library lives in app storage, so other apps
   can't see its files directly. Open a book from its page, or use the server.
-* **The Android parts were never compiled.** The UI, service and platform code have not
-  yet been built in Android Studio. The plain-Kotlin parts (`local/`, `server/`,
-  `network/`, the ViewModels) are covered by the JVM tests.
+* **The Android UI has no automated UI tests beyond a few screens.** CI builds the app,
+  runs lint, the JVM tests and the instrumented tests on an emulator; most screens are
+  only checked by hand.
+* **The book editor is basic.** No syntax highlighting, search and replace across files,
+  spell check or adding new files; the preview needs a WebView.
 
 ## Ideas for next steps
 

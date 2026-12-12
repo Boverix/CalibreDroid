@@ -11,6 +11,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.KeyboardType
 import net.calibredroid.local.MetadataEdit
+import net.calibredroid.local.epub.PolishOptions
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
@@ -85,6 +95,8 @@ fun BookRoute(
     coverModel: Any?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Opens the book editor for a format (EPUB, KEPUB). */
+    onEditBook: (String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val event by viewModel.event.collectAsStateWithLifecycle()
@@ -92,6 +104,16 @@ fun BookRoute(
     val snackbar = remember { SnackbarHostState() }
     // Separate scope: clearing the event restarts the LaunchedEffect, which must not cancel the snackbar.
     val snackbarScope = rememberCoroutineScope()
+    var polishReport by remember { mutableStateOf<List<String>?>(null) }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.onAction(BookAction.SetCover {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val bytes = input.readNBytesCompat(MAX_COVER_BYTES + 1)
+                if (bytes.size > MAX_COVER_BYTES) throw java.io.IOException("The image is too large")
+                bytes
+            } ?: throw java.io.IOException("The image cannot be opened")
+        })
+    }
 
     LaunchedEffect(event) {
         when (val e = event) {
@@ -109,8 +131,26 @@ fun BookRoute(
                 viewModel.eventHandled()
                 onBack()
             }
+            is BookEvent.Polished -> {
+                viewModel.eventHandled()
+                polishReport = e.lines
+            }
             null -> Unit
         }
+    }
+
+    polishReport?.let { lines ->
+        AlertDialog(
+            onDismissRequest = { polishReport = null },
+            title = { Text("Book polished") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lines.forEach { Text(it) }
+                    Text("The original file is kept: “Restore original” in the menu puts it back.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { polishReport = null }) { Text("OK") } },
+        )
     }
 
     BookScreen(
@@ -119,6 +159,8 @@ fun BookRoute(
         onBack = onBack,
         onAction = viewModel::onAction,
         modifier = modifier,
+        onPickCover = { coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onEditBook = onEditBook,
         cover = { coverModifier ->
             if (imageLoader != null && coverModel != null) {
                 AsyncImage(
@@ -142,11 +184,31 @@ fun BookScreen(
     onAction: (BookAction) -> Unit,
     modifier: Modifier = Modifier,
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    onPickCover: () -> Unit = {},
+    onEditBook: (String) -> Unit = {},
     cover: @Composable (Modifier) -> Unit = { Box(it) },
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var polishing by rememberSaveable { mutableStateOf<String?>(null) }
+    var restoring by rememberSaveable { mutableStateOf<String?>(null) }
     val success = uiState as? BookUiState.Success
+    polishing?.let { format ->
+        PolishDialog(format, onDismiss = { polishing = null }) { options ->
+            polishing = null
+            onAction(BookAction.Polish(format, options))
+        }
+    }
+    restoring?.let { format ->
+        AlertDialog(
+            onDismissRequest = { restoring = null },
+            title = { Text("Restore the original ${format.uppercase()}?") },
+            text = { Text("Changes made by polishing and editing are undone. The book's details stay as they are now.") },
+            confirmButton = { TextButton(onClick = { restoring = null; onAction(BookAction.RestoreOriginal(format)) }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { restoring = null }) { Text("Cancel") } },
+        )
+    }
     if (editing && success != null) {
         EditMetadataDialog(success.book, onDismiss = { editing = false }) {
             editing = false
@@ -186,6 +248,24 @@ fun BookScreen(
                         IconButton(onClick = { confirmDelete = true }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete book")
                         }
+                        Box {
+                            IconButton(onClick = { menu = true }, enabled = !uiState.working) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More")
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Change cover") }, onClick = { menu = false; onPickCover() })
+                                val many = uiState.epubFormats.size > 1
+                                for (fmt in uiState.epubFormats) {
+                                    val suffix = if (many) " (${fmt.uppercase()})" else ""
+                                    HorizontalDivider()
+                                    DropdownMenuItem(text = { Text("Polish book…$suffix") }, onClick = { menu = false; polishing = fmt })
+                                    DropdownMenuItem(text = { Text("Edit book$suffix") }, onClick = { menu = false; onEditBook(fmt) })
+                                    if (fmt in uiState.originals) {
+                                        DropdownMenuItem(text = { Text("Restore original$suffix") }, onClick = { menu = false; restoring = fmt })
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
             )
@@ -205,7 +285,10 @@ fun BookScreen(
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = { onAction(BookAction.Retry) }) { Text("Retry") }
             }
-            is BookUiState.Success -> BookDetails(uiState, cover, onAction, Modifier.padding(padding))
+            is BookUiState.Success -> Column(Modifier.padding(padding)) {
+                if (uiState.working) LinearProgressIndicator(Modifier.fillMaxWidth())
+                BookDetails(uiState, cover, onAction, Modifier)
+            }
         }
     }
 }
@@ -312,6 +395,7 @@ private fun EditMetadataDialog(book: Book, onDismiss: () -> Unit, onSave: (Metad
     }
     var tags by rememberSaveable { mutableStateOf(m.tags.joinToString(", ")) }
     var publisher by rememberSaveable { mutableStateOf(m.publisher.orEmpty()) }
+    var languages by rememberSaveable { mutableStateOf(m.languages.joinToString(", ")) }
     var rating by rememberSaveable { mutableStateOf(m.rating?.takeIf { it > 0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty()) }
 
     val ratingValue = rating.trim().replace(',', '.').let { if (it.isEmpty()) 0.0 else it.toDoubleOrNull() }
@@ -337,6 +421,7 @@ private fun EditMetadataDialog(book: Book, onDismiss: () -> Unit, onSave: (Metad
                 }
                 OutlinedTextField(tags, { tags = it }, label = { Text("Tags (separate with commas)") })
                 OutlinedTextField(publisher, { publisher = it }, label = { Text("Publisher") }, singleLine = true)
+                OutlinedTextField(languages, { languages = it }, label = { Text("Languages (codes, e.g. en, it)") }, singleLine = true)
                 OutlinedTextField(
                     rating, { rating = it }, label = { Text("Rating (0–5)") }, singleLine = true,
                     isError = ratingValue == null || ratingValue !in 0.0..5.0,
@@ -355,10 +440,64 @@ private fun EditMetadataDialog(book: Book, onDismiss: () -> Unit, onSave: (Metad
                         tags = tags.split(",").map { it.trim() },
                         publisher = publisher,
                         rating = ratingValue ?: 0.0,
+                        languages = languages.split(",").map { it.trim() },
                     )
                 )
             }) { Text("Save") }
         },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private const val MAX_COVER_BYTES = 20 * 1024 * 1024
+
+/** Reads at most [limit] bytes (InputStream.readNBytes needs Android 13). */
+private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    while (out.size() < limit) {
+        val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
+/** The polish steps to run, like calibre's "Polish books" dialog. */
+@Composable
+private fun PolishDialog(format: String, onDismiss: () -> Unit, onPolish: (PolishOptions) -> Unit) {
+    var punctuation by rememberSaveable { mutableStateOf(false) }
+    var css by rememberSaveable { mutableStateOf(true) }
+    var files by rememberSaveable { mutableStateOf(true) }
+    var toc by rememberSaveable { mutableStateOf(false) }
+    val options = PolishOptions(smartenPunctuation = punctuation, removeUnusedCss = css, removeUnusedFiles = files, rebuildToc = toc)
+    @Composable
+    fun Step(checked: Boolean, onChange: (Boolean) -> Unit, title: String, detail: String) {
+        Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.Top) {
+            Checkbox(checked = checked, onCheckedChange = onChange)
+            Column(Modifier.padding(top = 12.dp)) {
+                Text(title)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Polish ${format.uppercase()}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Step(css, { css = it }, "Remove unused CSS rules", "Style rules for classes, ids and elements the book never uses.")
+                Step(files, { files = it }, "Remove unused files", "Images, fonts and stylesheets nothing in the book refers to.")
+                Step(punctuation, { punctuation = it }, "Smarten punctuation", "Curly quotes and apostrophes, dashes and ellipses in the text.")
+                Step(toc, { toc = it }, "Rebuild table of contents", "From the chapters' headings (h1–h3), replacing the current one.")
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "The book's details and cover are written into the file on every save. The original file is kept the first time.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(enabled = options.any, onClick = { onPolish(options) }) { Text("Polish") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
