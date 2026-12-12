@@ -1,0 +1,9 @@
+The in-browser reader uses foliate-js (https://github.com/johnfactotum/foliate-js),
+MIT License, Copyright (c) 2022 John Factotum. See foliate/LICENSE. Version: foliate/VERSION.
+Only the modules needed for EPUB, MOBI/AZW3, FB2 and CBZ are included (no PDF).
+
+foliate/vendor/zip.js is zip.js (https://github.com/gildas-lormeau/zip.js),
+BSD 3-Clause License, Copyright (c) 2023 Gildas Lormeau.
+
+foliate/vendor/fflate.js is fflate (https://github.com/101arrowz/fflate),
+MIT License, Copyright (c) 2023 Arjun Barrett.

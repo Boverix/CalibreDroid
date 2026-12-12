@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Calibre's content server is usually run on a home network over plain HTTP,
+  so cleartext traffic is allowed. Put the server behind HTTPS (a reverse
+  proxy, or calibre-server's own TLS options) if it is reachable from the internet.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <!-- Accept user-installed CAs for self-signed home servers. -->
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
