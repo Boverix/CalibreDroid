@@ -30,7 +30,7 @@ object XmlText {
     }
 
     internal fun prepare(text: String): String =
-        doctype.replace(text.removePrefix("﻿"), "").replace(entity) { m ->
+        doctype.replace(text.removePrefix("\uFEFF"), "").replace(entity) { m ->
             val name = m.groupValues[1]
             if (name in XML_ENTITIES) m.value else HTML_ENTITIES[name]?.let { "&#$it;" } ?: "&amp;$name;"
         }
