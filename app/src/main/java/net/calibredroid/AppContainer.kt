@@ -20,6 +20,7 @@ import net.calibredroid.local.fts.FullTextIndexer
 import net.calibredroid.platform.AndroidFtsDatabase
 import net.calibredroid.network.CalibreUrls
 import net.calibredroid.platform.AndroidImageTools
+import net.calibredroid.platform.KeystoreCipher
 import net.calibredroid.platform.ServerController
 import net.calibredroid.platform.ShareSettingsStore
 import java.io.File
@@ -29,7 +30,10 @@ class AppContainer(private val context: Context) {
     /** Lives as long as the process: work here outlives any screen. */
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    val settingsStore = SettingsStore(context)
+    /** Encrypts the saved passwords with a key in the Android Keystore. */
+    private val secrets = KeystoreCipher()
+
+    val settingsStore = SettingsStore(context, secrets)
 
     // ---- The library on this phone, and the server that shares it ----
 
@@ -47,7 +51,7 @@ class AppContainer(private val context: Context) {
         fullTextIndex?.let { FullTextIndexer(it, localLibrary.changes).start(appScope) }
     }
 
-    val server = ServerController(context, localLibrary, ShareSettingsStore(context), fullTextIndex)
+    val server = ServerController(context, localLibrary, ShareSettingsStore(context, secrets), fullTextIndex)
 
     /** Loads local cover files. */
     private val localImageLoader = ImageLoader.Builder(context).crossfade(true).build()

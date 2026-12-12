@@ -80,6 +80,8 @@ fun ShareRoute(controller: ServerController, onBack: () -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // Read once: the password is decrypted with the Keystore.
+    val initialConfig = remember { controller.settings.load() }
     var fingerprint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { fingerprint = withContext(Dispatchers.IO) { controller.certificateFingerprint() } }
 
@@ -110,7 +112,7 @@ fun ShareRoute(controller: ServerController, onBack: () -> Unit) {
 
     ShareScreen(
         state = state,
-        initial = controller.settings.load(),
+        initial = initialConfig,
         onBack = onBack,
         onStart = { config ->
             controller.start(config)

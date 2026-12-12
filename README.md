@@ -1,5 +1,8 @@
 # Calibredroid
 
+[![CI](https://github.com/Boverix/CalibreDroid/actions/workflows/ci.yml/badge.svg)](https://github.com/Boverix/CalibreDroid/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 A standalone e-book library manager for Android (Kotlin and Jetpack Compose),
 modelled on [calibre](https://github.com/kovidgoyal/calibre). It includes a
 built-in content server that speaks calibre's API.
@@ -208,6 +211,21 @@ The web reader can also be tested in a real browser. This needs Node.js with the
 READER_BROWSER_TEST=$PWD/app/src/test/browser/reader-check.js ./gradlew testDebugUnitTest --tests '*ReaderTest*'
 ```
 
+The Android-only code is covered by instrumented tests, which run on a connected device or a
+running emulator:
+
+```bash
+./gradlew connectedDebugAndroidTest
+```
+
+They cover the Keystore password encryption and its migration, the "Open with"/"Share" URI
+filter, full-text search on Android's own SQLite, the built-in server over HTTP and HTTPS,
+and the share screen.
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the build, the
+unit tests and Android lint on every push and pull request, and the instrumented tests on an
+API 34 emulator. When a run fails, the cause is shown on the run's page.
+
 ## Code map
 
 ```
@@ -251,6 +269,7 @@ app/src/main/java/net/calibredroid/
 └── ui/                          library, book, browse, full-text search, settings, share: <Name>Route + stateless <Name>Screen
 app/src/main/assets/reader/      the web reader: reader.js/css and foliate-js (MIT; see NOTICE.txt)
 app/src/test/                    JVM tests (fakes, no mocking library)
+app/src/androidTest/             instrumented tests of the Android-only code (device or emulator)
 ```
 
 ## Architecture conventions
@@ -280,8 +299,10 @@ where they fit an app of this size:
 * **Only the system's certificate authorities are trusted**, not user-installed ones. A remote
   server with a self-signed certificate is trusted by pinning it: the settings screen shows the
   certificate's fingerprint and offers "Trust and connect".
-* **Passwords** are stored in app-private SharedPreferences. They are not separately encrypted,
-  and they are left out of Android backups and device transfers, like the HTTPS private key.
+* **Passwords** (the calibre server login and the sharing login) are encrypted with AES-GCM
+  using a key kept in the Android Keystore, so a copy of the app's files alone does not reveal
+  them. Passwords saved in plain text by older versions are encrypted when first read. They are
+  also left out of Android backups and device transfers, like the HTTPS private key.
 * **Only `content://` documents are accepted** from other apps ("Open with", "Share"). A
   `file://` URI, or one from Calibredroid's own file provider, is ignored, so another app cannot
   make it import (and then share) one of its private files.
@@ -312,3 +333,18 @@ where they fit an app of this size:
 * Sending books from the app to a remote calibre server (`/cdb/add-book`, now served too).
 * A built-in EPUB reader in the app (for example the Readium Kotlin toolkit).
 * Full-text search of a remote calibre server (its `/fts/search`).
+
+## License
+
+Calibredroid is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation, version 3 of
+the License, or (at your option) any later version. It is distributed in the hope that it
+will be useful, but WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for the full text.
+
+This is the same licence as [calibre](https://github.com/kovidgoyal/calibre), whose design,
+search syntax and server API it follows. Bundled third-party code keeps its own licence:
+
+* [foliate-js](https://github.com/johnfactotum/foliate-js), the web reader: MIT
+  (`app/src/main/assets/reader/foliate/LICENSE`).
+* [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd), the HTTP server: BSD 3-Clause.
+* OkHttp, Retrofit, Coil, kotlinx and AndroidX libraries: Apache 2.0.

@@ -7,24 +7,28 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Stores the server connection in app-private SharedPreferences.
- * The password is kept in app-private storage, which other apps cannot read;
- * it is not separately encrypted.
+ * The password is encrypted with [cipher] (a key in the Android Keystore); see [StoredSecret].
  */
-class SettingsStore(context: Context) : SettingsRepository {
-    private val prefs = context.getSharedPreferences("server", Context.MODE_PRIVATE)
+class SettingsStore(context: Context, private val cipher: SecretCipher) : SettingsRepository {
+    private val prefs = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
     private val _settings = MutableStateFlow(read())
     override val settings: StateFlow<ServerSettings> = _settings.asStateFlow()
 
-    private fun read() = ServerSettings(
-        source = prefs.getString(KEY_SOURCE, null)?.let { runCatching { LibrarySource.valueOf(it) }.getOrNull() }
-            ?: LibrarySource.LOCAL,
-        url = prefs.getString(KEY_URL, "") ?: "",
-        username = prefs.getString(KEY_USER, "") ?: "",
-        password = prefs.getString(KEY_PASS, "") ?: "",
-        libraryId = prefs.getString(KEY_LIBRARY, null),
-        certificatePin = prefs.getString(KEY_PIN, "") ?: "",
-    )
+    private fun read(): ServerSettings {
+        val password = StoredSecret.open(prefs.getString(KEY_PASS, null), cipher)
+        // Saved in plain text by an older version: encrypt it now.
+        if (password.needsResave) prefs.edit().putString(KEY_PASS, StoredSecret.seal(password.value, cipher)).apply()
+        return ServerSettings(
+            source = prefs.getString(KEY_SOURCE, null)?.let { runCatching { LibrarySource.valueOf(it) }.getOrNull() }
+                ?: LibrarySource.LOCAL,
+            url = prefs.getString(KEY_URL, "") ?: "",
+            username = prefs.getString(KEY_USER, "") ?: "",
+            password = password.value,
+            libraryId = prefs.getString(KEY_LIBRARY, null),
+            certificatePin = prefs.getString(KEY_PIN, "") ?: "",
+        )
+    }
 
     override fun update(transform: (ServerSettings) -> ServerSettings) {
         val s = transform(_settings.value)
@@ -32,14 +36,15 @@ class SettingsStore(context: Context) : SettingsRepository {
             .putString(KEY_SOURCE, s.source.name)
             .putString(KEY_URL, s.url)
             .putString(KEY_USER, s.username)
-            .putString(KEY_PASS, s.password)
+            .putString(KEY_PASS, StoredSecret.seal(s.password, cipher))
             .putString(KEY_LIBRARY, s.libraryId)
             .putString(KEY_PIN, s.certificatePin)
             .apply()
         _settings.value = s
     }
 
-    private companion object {
+    internal companion object {
+        const val FILE_NAME = "server"
         const val KEY_SOURCE = "source"
         const val KEY_URL = "url"
         const val KEY_USER = "username"
