@@ -3,13 +3,16 @@
   Calibre's content server is usually run on a home network over plain HTTP,
   so cleartext traffic is allowed. Put the server behind HTTPS (a reverse
   proxy, or calibre-server's own TLS options) if it is reachable from the internet.
+
+  Only the system's certificate authorities are trusted. User-installed CAs are not:
+  any app or profile that installs one could then read this app's traffic. A server with
+  a self-signed certificate is trusted by pinning its certificate instead (the settings
+  screen offers "Trust and connect" and remembers its fingerprint).
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
-            <!-- Accept user-installed CAs for self-signed home servers. -->
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
 </network-security-config>

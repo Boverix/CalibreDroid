@@ -1,7 +1,14 @@
 package net.calibredroid.ui.share
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +25,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.withContext
@@ -43,37 +52,116 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.calibredroid.platform.ServerController
 import net.calibredroid.platform.ServerState
 import net.calibredroid.server.ServerConfig
 import net.calibredroid.ui.theme.CalibredroidTheme
 
+/** Why the screen asks about the notification permission. */
+private enum class NotificationPrompt { RATIONALE, SETTINGS }
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun ShareRoute(controller: ServerController, onBack: () -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
-    // Android 13+: the "sharing" notification needs permission. The server runs either way.
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var fingerprint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { fingerprint = withContext(Dispatchers.IO) { controller.certificateFingerprint() } }
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    // Android 13+: the "sharing" notification (with its Stop button) needs permission.
+    // The server runs either way; the user is asked once, told why if they declined before,
+    // and pointed to the app's settings if Android no longer shows the question.
+    var prompt by remember { mutableStateOf<NotificationPrompt?>(null) }
+    var pointedToSettings by rememberSaveable { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val activity = context.findActivity()
+        if (!granted && !pointedToSettings && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            prompt = NotificationPrompt.SETTINGS
+        }
+    }
+    fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return
+        val activity = context.findActivity()
+        if (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)) {
+            prompt = NotificationPrompt.RATIONALE
+        } else {
+            notificationPermission.launch(permission)
+        }
+    }
+
     ShareScreen(
         state = state,
         initial = controller.settings.load(),
         onBack = onBack,
         onStart = { config ->
-            if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             controller.start(config)
+            askForNotifications()
         },
         onStop = controller::stop,
         onNewCertificate = { scope.launch { fingerprint = withContext(Dispatchers.IO) { controller.newCertificate() } } },
         certificateFingerprint = fingerprint,
     )
+
+    when (prompt) {
+        NotificationPrompt.RATIONALE -> AlertDialog(
+            onDismissRequest = { prompt = null },
+            title = { Text("Show the sharing notification?") },
+            text = {
+                Text(
+                    "While the library is shared, a notification shows its address and a Stop button, " +
+                        "so you can see that other devices can reach your books and stop sharing from anywhere.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    prompt = null
+                    if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { prompt = null }) { Text("Not now") } },
+        )
+        NotificationPrompt.SETTINGS -> AlertDialog(
+            onDismissRequest = { prompt = null; pointedToSettings = true },
+            title = { Text("Notifications are off") },
+            text = {
+                Text(
+                    "The library is shared, but without its notification you will not see that it is running " +
+                        "or have a Stop button outside the app. You can turn notifications on in the app's settings.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    prompt = null
+                    pointedToSettings = true
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }) { Text("Open settings") }
+            },
+            dismissButton = { TextButton(onClick = { prompt = null; pointedToSettings = true }) { Text("Not now") } },
+        )
+        null -> Unit
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

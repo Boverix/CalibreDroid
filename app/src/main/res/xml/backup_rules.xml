@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 11 and older: what Auto Backup leaves out (see data_extraction_rules.xml for 12+).
+    Secrets stay on the phone: the HTTPS server's private key and the saved passwords
+    (calibre server login, library sharing login). Rebuildable data is left out too.
+-->
+<full-backup-content>
+    <exclude domain="file" path="tls/" />
+    <exclude domain="sharedpref" path="server.xml" />
+    <exclude domain="sharedpref" path="share.xml" />
+    <exclude domain="file" path="library/full-text-search.db" />
+    <exclude domain="file" path="library/full-text-search.db-journal" />
+    <exclude domain="file" path="library/thumbs/" />
+    <exclude domain="file" path="books/" />
+</full-backup-content>

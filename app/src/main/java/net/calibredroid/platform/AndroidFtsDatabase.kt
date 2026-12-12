@@ -4,9 +4,13 @@ import android.database.sqlite.SQLiteDatabase
 import net.calibredroid.local.fts.FtsDatabase
 import java.io.File
 
-/** The full-text index's SQLite database, with Android's built-in SQLite (which has FTS4). */
-class AndroidFtsDatabase(file: File) : FtsDatabase {
-    private val db: SQLiteDatabase = SQLiteDatabase.openOrCreateDatabase(file, null)
+/**
+ * The full-text index's SQLite database, with Android's built-in SQLite (which has FTS4).
+ * The file is opened on first use, never in the constructor, so creating one at app start
+ * does no disk I/O on the main thread.
+ */
+class AndroidFtsDatabase(private val file: File) : FtsDatabase {
+    private val db: SQLiteDatabase by lazy { SQLiteDatabase.openOrCreateDatabase(file, null) }
 
     private fun bind(args: List<Any?>): Array<Any?> = args.toTypedArray()
 

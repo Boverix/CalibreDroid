@@ -15,6 +15,8 @@ import net.calibredroid.server.TlsIdentityStore
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 data class ServerState(
     val running: Boolean = false,
@@ -42,6 +44,20 @@ class ServerController(
 
     private var server: ContentServer? = null
 
+    /**
+     * Starting and stopping the server (making a certificate, binding and closing sockets,
+     * waiting for connection threads) happen on this one thread, in the order asked,
+     * never on the main thread.
+     */
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "content-server").apply { isDaemon = true }
+    }
+
+    /** Runs [block] on the server's own thread, after any start or stop asked for before. */
+    internal fun onServerThread(block: () -> Unit) {
+        worker.execute(block)
+    }
+
     /** foliate-js and the reader's interface, from the APK's assets/reader folder. */
     private val readerFiles = StaticFiles { path ->
         try { context.assets.open("reader/$path") } catch (e: java.io.IOException) { null }
@@ -66,21 +82,24 @@ class ServerController(
         context.stopService(Intent(context, ServerService::class.java))
     }
 
-    /** Called by the service, off the main thread. */
-    @Synchronized
+    /** Called by the service, on the server's thread (see [onServerThread]). */
     internal fun startServer(): ServerState {
-        server?.stop()
         val config = settings.load()
+        // Making a new key can take a while: do it before taking the lock, so nothing waits on it.
         val identity = if (config.https) tls.getOrCreate(localAddresses()) else null
         val s = ContentServer(library, config, tls = identity, readerFiles = readerFiles, fts = fts)
-        try {
-            s.start(SOCKET_READ_TIMEOUT_MS, true)
-        } catch (e: java.io.IOException) {
-            val message = if (e is java.net.BindException) "Port ${config.port} is already in use" else (e.message ?: "Could not start the server")
-            _state.value = ServerState(error = message)
-            throw e
+        synchronized(this) {
+            server?.stop()
+            server = null
+            try {
+                s.start(SOCKET_READ_TIMEOUT_MS, true)
+            } catch (e: java.io.IOException) {
+                val message = if (e is java.net.BindException) "Port ${config.port} is already in use" else (e.message ?: "Could not start the server")
+                _state.value = ServerState(error = message)
+                throw e
+            }
+            server = s
         }
-        server = s
         return ServerState(
             running = true,
             urls = localUrls(s.listeningPort, https = identity != null),
@@ -91,6 +110,7 @@ class ServerController(
             .also { _state.value = it }
     }
 
+    /** Called by the service, on the server's thread (see [onServerThread]). */
     @Synchronized
     internal fun stopServer() {
         server?.stop()

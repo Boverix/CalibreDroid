@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val container = (application as CalibredroidApplication).container
         // Not again after a configuration change: the books were already added.
-        if (savedInstanceState == null) incoming = intent.incomingBookUris()
+        if (savedInstanceState == null) incoming = intent.incomingBookUris(this)
 
         setContent {
             CalibredroidTheme {
@@ -72,7 +72,8 @@ class MainActivity : ComponentActivity() {
                         val context = LocalContext.current
                         LaunchedEffect(incoming) {
                             if (incoming.isNotEmpty()) {
-                                vm.onAction(LibraryAction.Import(context.importSources(incoming)))
+                                val uris = incoming
+                                vm.onAction(LibraryAction.Import { context.importSources(uris) })
                                 incoming = emptyList()
                             }
                         }
@@ -150,7 +151,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val uris = intent.incomingBookUris()
+        val uris = intent.incomingBookUris(this)
         if (uris.isNotEmpty()) incoming = uris
     }
 }

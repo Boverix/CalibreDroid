@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12 and newer: what cloud backups and device-to-device transfers leave out.
+    Secrets stay on the phone: the HTTPS server's private key and the saved passwords
+    (calibre server login, library sharing login). Rebuildable data is left out too.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="tls/" />
+        <exclude domain="sharedpref" path="server.xml" />
+        <exclude domain="sharedpref" path="share.xml" />
+        <exclude domain="file" path="library/full-text-search.db" />
+        <exclude domain="file" path="library/full-text-search.db-journal" />
+        <exclude domain="file" path="library/thumbs/" />
+        <exclude domain="file" path="books/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="tls/" />
+        <exclude domain="sharedpref" path="server.xml" />
+        <exclude domain="sharedpref" path="share.xml" />
+        <exclude domain="file" path="library/full-text-search.db" />
+        <exclude domain="file" path="library/full-text-search.db-journal" />
+        <exclude domain="file" path="library/thumbs/" />
+        <exclude domain="file" path="books/" />
+    </device-transfer>
+</data-extraction-rules>

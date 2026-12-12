@@ -16,8 +16,15 @@ interface FtsDatabase : Closeable {
 
 data class FtsMatch(val bookId: Int, val format: String, val snippets: List<String>)
 
-data class FtsStatus(val indexed: Int = 0, val total: Int = 0, val running: Boolean = false, val failed: Int = 0) {
-    val complete get() = !running && indexed + failed >= total
+data class FtsStatus(
+    val indexed: Int = 0,
+    val total: Int = 0,
+    val running: Boolean = false,
+    val failed: Int = 0,
+    /** The database could not be opened (e.g. SQLite without FTS4): searches find nothing. */
+    val unavailable: Boolean = false,
+) {
+    val complete get() = unavailable || (!running && indexed + failed >= total)
 }
 
 /**
@@ -27,6 +34,9 @@ data class FtsStatus(val indexed: Int = 0, val total: Int = 0, val running: Bool
  *
  * Search syntax: words (all must appear, in any order, accents and case ignored),
  * "quoted phrases", and prefix* searches.
+ *
+ * Creating one does no I/O, so it is safe on the main thread: the database is opened and its
+ * tables created on first use, by [update] or [search], which run on background threads.
  */
 class FullTextIndex(
     private val library: LocalLibrary,
@@ -34,11 +44,17 @@ class FullTextIndex(
     private val extract: (java.io.File, String) -> String = TextExtractor::extract,
 ) : Closeable {
     private val lock = Any()
-    private val _status = MutableStateFlow(FtsStatus())
+    // Until the first update has counted the books, the index reports itself as still indexing.
+    private val _status = MutableStateFlow(FtsStatus(running = true))
     val status: StateFlow<FtsStatus> = _status.asStateFlow()
 
-    init {
-        synchronized(lock) {
+    /** null until the first use; then whether the database could be opened. Guarded by [lock]. */
+    private var opened: Boolean? = null
+
+    /** Opens the database and creates its tables, once. False when that is impossible. */
+    private fun open(): Boolean = synchronized(lock) {
+        opened?.let { return it }
+        val ok = try {
             db.execute("CREATE TABLE IF NOT EXISTS books_text (id INTEGER PRIMARY KEY, book INTEGER NOT NULL UNIQUE, format TEXT, size INTEGER, mtime TEXT, error TEXT)")
             try {
                 db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts4(text, tokenize=unicode61 \"remove_diacritics=1\")")
@@ -46,8 +62,13 @@ class FullTextIndex(
                 // SQLite builds without the unicode61 tokenizer: case is still ignored for ASCII.
                 db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts4(text)")
             }
+            true
+        } catch (e: Exception) {
+            false // e.g. SQLite without FTS4: the search simply finds nothing
         }
-        refreshStatus()
+        opened = ok
+        if (!ok) _status.value = FtsStatus(unavailable = true)
+        ok
     }
 
     private fun refreshStatus(running: Boolean = _status.value.running) {
@@ -68,6 +89,7 @@ class FullTextIndex(
      * Blocking and possibly long: run it on a background thread. [isActive] stops it early.
      */
     fun update(isActive: () -> Boolean = { true }) {
+        if (!open()) return
         _status.value = _status.value.copy(running = true)
         try {
             val books = library.all()
@@ -135,6 +157,7 @@ class FullTextIndex(
      */
     fun search(query: String, restrictTo: Set<Int>? = null, limit: Int = 1000): List<FtsMatch> {
         val match = toMatchExpression(query) ?: return emptyList()
+        if (!open()) return emptyList()
         val rows = synchronized(lock) {
             db.query(
                 "SELECT t.book, t.format, snippet(books_fts, ?, ?, '…', -1, 24) FROM books_fts " +
@@ -149,7 +172,7 @@ class FullTextIndex(
         }.take(limit)
     }
 
-    override fun close() = db.close()
+    override fun close() = synchronized(lock) { if (opened != null) db.close() }
 
     companion object {
         const val MATCH_START = "\u0002"

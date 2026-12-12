@@ -2,6 +2,8 @@ package net.calibredroid.ui.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.calibredroid.data.Book
 import net.calibredroid.data.LibraryRepository
 import net.calibredroid.data.LibrarySource
@@ -55,8 +58,13 @@ sealed interface LibraryAction {
     data class SetSort(val field: SortField) : LibraryAction
     data object LoadMore : LibraryAction
     data object Retry : LibraryAction
-    /** Add e-book files to the on-device library. */
-    data class Import(val sources: List<ImportSource>) : LibraryAction
+    /**
+     * Add e-book files to the on-device library. [sources] is called off the main thread:
+     * finding the files' names asks their apps (content providers), which can be slow.
+     */
+    class Import(val sources: () -> List<ImportSource>) : LibraryAction {
+        constructor(sources: List<ImportSource>) : this({ sources })
+    }
     /** Copy all books of a calibre library folder (with its metadata.db) into the on-device library. */
     data class ImportCalibreLibrary(val open: () -> CalibreLibraryFolder) : LibraryAction
     /** Search right away, e.g. for an author picked in the browser. */
@@ -81,6 +89,8 @@ class LibraryViewModel(
     private val repository: () -> LibraryRepository?,
     private val importer: BookImporter? = null,
     private val calibreImporter: CalibreLibraryImporter? = null,
+    /** Where slow lookups run (Dispatchers.IO; the test dispatcher in tests). */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -137,13 +147,21 @@ class LibraryViewModel(
 
     private fun import(action: LibraryAction.Import) {
         val importer = importer ?: return
-        if (action.sources.isEmpty()) return
-        // Books opened with or shared to the app go to the phone library, whatever is shown.
-        if (!_state.value.isLocal) switchSource(LibrarySource.LOCAL)
-        if (!_state.value.isLocal) return
         viewModelScope.launch {
+            val sources = try {
+                withContext(io) { action.sources() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(message = e.message ?: "Could not open the files") }
+                return@launch
+            }
+            if (sources.isEmpty()) return@launch
+            // Books opened with or shared to the app go to the phone library, whatever is shown.
+            if (!_state.value.isLocal) switchSource(LibrarySource.LOCAL)
+            if (!_state.value.isLocal) return@launch
             _state.update { it.copy(importing = true, message = null) }
-            val summary = importer.import(action.sources)
+            val summary = importer.import(sources)
             _state.update { it.copy(importing = false, message = summary.message()) }
             reload() // once, rather than after every single book
         }

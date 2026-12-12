@@ -15,7 +15,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import net.calibredroid.CalibredroidApplication
 import net.calibredroid.MainActivity
-import kotlin.concurrent.thread
 
 /**
  * Keeps the built-in content server running while the app is in the
@@ -40,7 +39,7 @@ class ServerService : Service() {
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
         )
         acquireWifiLock()
-        thread(name = "content-server-start") {
+        controller.onServerThread {
             try {
                 val state = controller.startServer()
                 val text = state.urls.firstOrNull()?.let { "Sharing at $it" } ?: "Sharing (connect to Wi-Fi to reach it)"
@@ -53,8 +52,13 @@ class ServerService : Service() {
     }
 
     override fun onDestroy() {
-        controller.stopServer()
-        wifiLock?.takeIf { it.isHeld }?.release()
+        // Closing the sockets and waiting for open connections must not block the main thread.
+        val lock = wifiLock
+        wifiLock = null
+        controller.onServerThread {
+            controller.stopServer()
+            lock?.takeIf { it.isHeld }?.release()
+        }
         super.onDestroy()
     }
 

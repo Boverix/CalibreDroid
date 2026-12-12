@@ -277,8 +277,14 @@ where they fit an app of this size:
 * **Cleartext HTTP** is allowed because both servers usually run on a home network.
   Turn on HTTPS on the share screen to encrypt the connection; then Basic login is safe too.
   The certificate's private key stays in app storage (`files/tls/`).
-* **User-installed CA certificates** are trusted so that self-signed home servers work.
-* **Passwords** are stored in app-private SharedPreferences. They are not separately encrypted.
+* **Only the system's certificate authorities are trusted**, not user-installed ones. A remote
+  server with a self-signed certificate is trusted by pinning it: the settings screen shows the
+  certificate's fingerprint and offers "Trust and connect".
+* **Passwords** are stored in app-private SharedPreferences. They are not separately encrypted,
+  and they are left out of Android backups and device transfers, like the HTTPS private key.
+* **Only `content://` documents are accepted** from other apps ("Open with", "Share"). A
+  `file://` URI, or one from Calibredroid's own file provider, is ignored, so another app cannot
+  make it import (and then share) one of its private files.
 
 ## Known limitations
 

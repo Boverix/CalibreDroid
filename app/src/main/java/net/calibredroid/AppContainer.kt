@@ -39,11 +39,9 @@ class AppContainer(private val context: Context) {
     val calibreImporter = LocalCalibreLibraryImporter(localLibrary)
 
     /** Full-text search of the books' contents (calibre's full-text-search.db), indexed in the background. */
-    val fullTextIndex: FullTextIndex? = try {
+    // Creating it does no I/O: the database is opened by the indexer, on a background thread.
+    val fullTextIndex: FullTextIndex? =
         FullTextIndex(localLibrary, AndroidFtsDatabase(File(localLibrary.root, FullTextIndex.FILE_NAME)))
-    } catch (e: Exception) {
-        null // e.g. SQLite without FTS4: the search is simply not offered
-    }
 
     init {
         fullTextIndex?.let { FullTextIndexer(it, localLibrary.changes).start(appScope) }

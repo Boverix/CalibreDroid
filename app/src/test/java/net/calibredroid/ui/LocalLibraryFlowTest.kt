@@ -45,7 +45,7 @@ class LocalLibraryFlowTest {
 
     private fun source(name: String, bytes: ByteArray) = ImportSource(name) { bytes.inputStream() }
 
-    private fun libraryVm() = LibraryViewModel(settings, ::repository, importer).also { it.refreshIfServerChanged() }
+    private fun libraryVm() = LibraryViewModel(settings, ::repository, importer, io = main.dispatcher).also { it.refreshIfServerChanged() }
 
     @Test
     fun startsEmptyAndLocal() {
@@ -163,7 +163,7 @@ class LocalLibraryFlowTest {
                 net.calibredroid.local.AddResult.Added("Foundation", 1), net.calibredroid.local.AddResult.Added("Kindred", 2),
             ))
         }
-        vm = LibraryViewModel(settings, ::repository, importer, calibre).also { it.refreshIfServerChanged() }
+        vm = LibraryViewModel(settings, ::repository, importer, calibre, io = main.dispatcher).also { it.refreshIfServerChanged() }
         var closed = false
         val folder = object : net.calibredroid.local.calibre.CalibreLibraryFolder {
             override val db = net.calibredroid.local.calibre.SqlQuery { emptyList() }
@@ -182,7 +182,7 @@ class LocalLibraryFlowTest {
     @Test
     fun calibreLibraryErrorsAreShown() {
         val calibre = net.calibredroid.local.calibre.CalibreLibraryImporter { open, _ -> open(); error("unreachable") }
-        val vm = LibraryViewModel(settings, ::repository, importer, calibre).also { it.refreshIfServerChanged() }
+        val vm = LibraryViewModel(settings, ::repository, importer, calibre, io = main.dispatcher).also { it.refreshIfServerChanged() }
         vm.onAction(LibraryAction.ImportCalibreLibrary { throw java.io.IOException("This folder is not a calibre library: it has no metadata.db") })
         assertEquals("This folder is not a calibre library: it has no metadata.db", vm.uiState.value.message)
         assertFalse(vm.uiState.value.importing)

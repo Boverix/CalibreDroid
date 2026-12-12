@@ -43,10 +43,10 @@ class FullTextViewModelTest {
         library.add("p.fb2", TestBooks.fb2().inputStream())
         val index = FullTextIndex(library, JdbcFtsDatabase(tmp.root.resolve("fts.db")))
         val vm = FullTextViewModel(library, index, io = main)
-        assertEquals(2, vm.uiState.value.status.total)
         assertNull(vm.uiState.value.results)
 
         index.update()
+        assertEquals(2, vm.uiState.value.status.total)
         assertTrue(vm.uiState.value.status.complete)
         vm.onAction(FullTextAction.QueryChanged("text"))
         vm.onAction(FullTextAction.Search)

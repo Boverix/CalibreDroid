@@ -111,8 +111,9 @@ fun FullTextScreen(
 
 @Composable
 private fun IndexStatus(st: FtsStatus) {
-    if (st.complete && st.failed == 0) return
+    if (!st.unavailable && st.complete && st.failed == 0) return
     val text = when {
+        st.unavailable -> "Full-text search is not available on this device."
         !st.complete -> "Indexing the books' text: ${st.indexed + st.failed} of ${st.total}. Books not yet indexed are not found."
         else -> "${st.failed} book${if (st.failed == 1) "" else "s"} could not be indexed (for example DRM-protected or HUFF/CDIC-compressed MOBI files)."
     }

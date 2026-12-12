@@ -97,7 +97,7 @@ fun LibraryRoute(
 
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) viewModel.onAction(LibraryAction.Import(context.importSources(uris)))
+        if (uris.isNotEmpty()) viewModel.onAction(LibraryAction.Import { context.importSources(uris) })
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {

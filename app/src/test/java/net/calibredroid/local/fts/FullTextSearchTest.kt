@@ -5,6 +5,7 @@ import net.calibredroid.testing.FakeImageTools
 import net.calibredroid.testing.JdbcFtsDatabase
 import net.calibredroid.testing.TestBooks
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -76,8 +77,9 @@ class FullTextSearchTest {
         library.add("k.azw3", TestBooks.mobi().inputStream()) // unsupported (uncompressed flag 0): recorded as failed
         val db = JdbcFtsDatabase(tmp.root.resolve("lib/${FullTextIndex.FILE_NAME}"))
         val fts = FullTextIndex(library, db)
-        assertEquals(4, fts.status.value.total)
+        assertFalse(fts.status.value.complete) // not counted until the first update
         fts.update()
+        assertEquals(4, fts.status.value.total)
         val st = fts.status.value
         assertEquals(3, st.indexed)
         assertEquals(1, st.failed)
@@ -110,5 +112,24 @@ class FullTextSearchTest {
         assertEquals(emptyList<Int>(), again.search("arrakis").map { it.bookId })
         assertEquals(2, again.status.value.indexed)
         db.close()
+    }
+
+    @Test fun creatingTheIndexDoesNoIo() {
+        val library = LocalLibrary(tmp.root.resolve("lib"), FakeImageTools())
+        var used = 0
+        val db = object : FtsDatabase {
+            override fun execute(sql: String, args: List<Any?>) { used++; throw IllegalStateException("no FTS4") }
+            override fun query(sql: String, args: List<Any?>): List<List<String?>> { used++; return emptyList() }
+            override fun <T> transaction(block: () -> T): T = block()
+            override fun close() {}
+        }
+        val fts = FullTextIndex(library, db)
+        assertEquals(0, used)
+        // A database without FTS4 makes the search unavailable instead of crashing.
+        fts.update()
+        assertTrue(fts.status.value.unavailable)
+        assertTrue(fts.status.value.complete)
+        assertEquals(emptyList<FtsMatch>(), fts.search("anything"))
+        fts.close()
     }
 }
