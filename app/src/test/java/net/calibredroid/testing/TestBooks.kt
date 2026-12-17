@@ -122,9 +122,12 @@ object TestBooks {
 
     private fun x(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
+    private const val FIXED_TIME = 1_600_000_000_000L
+
     fun zip(vararg entries: Pair<String, ByteArray>): ByteArray {
         val bytes = ByteArrayOutputStream()
-        ZipOutputStream(bytes).use { z -> entries.forEach { (n, d) -> z.putNextEntry(ZipEntry(n)); z.write(d); z.closeEntry() } }
+        // A fixed time, so the same entries always give the same bytes.
+        ZipOutputStream(bytes).use { z -> entries.forEach { (n, d) -> z.putNextEntry(ZipEntry(n).apply { time = FIXED_TIME }); z.write(d); z.closeEntry() } }
         return bytes.toByteArray()
     }
 }
