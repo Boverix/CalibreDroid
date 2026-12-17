@@ -194,14 +194,14 @@ Headless: `calibre-server --port 8080 /path/to/Calibre\ Library`.
 
 ## Requirements
 
-* Android Studio Ladybug (2024.2) or newer, which includes JDK 17+.
-* Android SDK 35 (installed by Android Studio on first sync).
+* An Android Studio release that supports AGP 9.3 (check the AGP and Android Studio compatibility table), with JDK 17+.
+* Android SDK 35 and SDK Build Tools 36 (installed by Android Studio on first sync).
 * A phone or emulator running **Android 8.0 (API 26)** or newer.
 
 ## Build and run
 
 1. In Android Studio, choose **File → Open…** and select this folder (`Calibredroid`).
-2. Let Gradle sync. It downloads AGP 8.7.3, Kotlin 2.1.0 and the libraries, including NanoHTTPD 2.3.1.
+2. Let Gradle sync. It downloads Gradle 9.9.4, AGP 9.3.0 (with its built-in Kotlin support), Kotlin 2.2.21 and the libraries, including NanoHTTPD 2.3.1.
 3. Pick a device and press **Run**, or build from a terminal:
 
    ```bash
